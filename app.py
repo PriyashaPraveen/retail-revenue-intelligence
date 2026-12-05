@@ -5,975 +5,1435 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from analysis import (
+    SERIES,
+    SECTORS,
+    TOTAL,
+    INVENTORY,
+    RATIO,
     load_data,
-    clean_data,
+    prepare_data,
+    executive_kpis,
+    sector_snapshot,
+    indexed_growth,
+    growth_risk_matrix,
+    correlation_matrix,
+    seasonal_patterns,
+    inventory_analysis,
     data_quality,
-    calculate_kpis,
-    monthly_performance,
-    product_performance,
-    customer_pareto,
-    rfm_analysis,
-    cohort_analysis,
-    order_outliers
+    source_coverage
 )
 
+# =========================================================
 # PAGE CONFIGURATION
+# =========================================================
+
 st.set_page_config(
-    page_title="The Revenue Leak",
-    page_icon="📊",
+    page_title="Beyond the Sale | Retail Intelligence",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-TEAL = "#2DD4BF"
-CORAL = "#FB7185"
-GOLD = "#FBBF24"
-BLUE = "#60A5FA"
-COLORS = [TEAL, BLUE, GOLD, CORAL, "#A78BFA", "#94A3B8"]
+NAVY = "#051C2C"
+BLUE = "#003B70"
+MID_BLUE = "#3378A8"
+LIGHT_BLUE = "#A6C8E1"
+PALE_BLUE = "#E8F0F7"
+GREY = "#64748B"
+LIGHT_GREY = "#E2E8F0"
+RED = "#B54B4B"
+WHITE = "#FFFFFF"
 
-# CUSTOM STYLING
+PALETTE = [
+    "#003B70",
+    "#3378A8",
+    "#74A9CF",
+    "#9DAFC0",
+    "#051C2C",
+    "#4F728C",
+    "#A6C8E1"
+]
+
+# =========================================================
+# VISUAL DESIGN
+# =========================================================
+
 st.markdown("""
 <style>
+
 .stApp {
-    background-color: #0B1120;
-    color: #F1F5F9;
+    background-color: #FFFFFF;
+    color: #051C2C;
 }
+
 .block-container {
-    padding-top: 2rem;
-    padding-bottom: 3rem;
-    max-width: 1500px;
+    max-width: 1450px;
+    padding-top: 2.5rem;
+    padding-bottom: 4rem;
 }
-[data-testid="stMetric"] {
-    background: #152033;
-    border: 1px solid #26354B;
-    padding: 20px;
-    border-radius: 12px;
-}
-[data-testid="stMetricValue"] {
-    color: #2DD4BF;
-    font-size: 30px;
-}
+
 [data-testid="stSidebar"] {
-    background-color: #111B2D;
+    background-color: #F3F6F9;
+    border-right: 1px solid #E2E8F0;
 }
+
+[data-testid="stMetric"] {
+    background: #FFFFFF;
+    border: none;
+    border-top: 3px solid #003B70;
+    border-bottom: 1px solid #DCE3EA;
+    padding: 18px 6px 18px 6px;
+    border-radius: 0px;
+}
+
+[data-testid="stMetricValue"] {
+    color: #003B70;
+    font-size: 34px;
+    font-weight: 650;
+}
+
+[data-testid="stMetricLabel"] {
+    color: #475569;
+    font-size: 13px;
+}
+
 h1, h2, h3 {
-    letter-spacing: -0.7px;
+    color: #051C2C;
+    letter-spacing: -0.5px;
 }
+
+.hero {
+    font-family: Georgia, serif;
+    font-size: 56px;
+    font-weight: 500;
+    color: #051C2C;
+    letter-spacing: -2px;
+    line-height: 1.15;
+    margin-top: 18px;
+}
+
 .eyebrow {
-    color: #2DD4BF;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 3px;
+    letter-spacing: 2.5px;
+    color: #003B70;
 }
-.hero-title {
-    font-size: 52px;
-    font-weight: 800;
-    line-height: 1.2;
-    color: #F8FAFC;
-}
-.hero-subtitle {
-    font-size: 17px;
-    color: #94A3B8;
-    max-width: 850px;
-    margin-bottom: 25px;
-}
-.insight {
-    background: #142338;
-    border-left: 3px solid #2DD4BF;
-    padding: 16px 20px;
-    border-radius: 6px;
-    margin: 12px 0 20px;
-    color: #CBD5E1;
+
+.subtitle {
+    font-size: 18px;
     line-height: 1.6;
+    color: #475569;
+    max-width: 850px;
+    margin-top: 14px;
+    margin-bottom: 24px;
 }
-.section-label {
-    color: #94A3B8;
-    font-size: 12px;
+
+.top-rule {
+    height: 4px;
+    background: #003B70;
+    margin-top: 14px;
+}
+
+.insight {
+    background-color: #F3F6F9;
+    border-left: 3px solid #003B70;
+    padding: 18px 22px;
+    margin: 14px 0 24px 0;
+    color: #334155;
+    line-height: 1.7;
+    font-size: 14px;
+}
+
+.insight-label {
+    color: #003B70;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.8px;
+    margin-bottom: 8px;
+}
+
+.section-number {
+    color: #003B70;
+    font-size: 11px;
+    font-weight: 700;
     letter-spacing: 2px;
-    font-weight: 600;
+    margin-top: 15px;
 }
+
+.source-note {
+    color: #64748B;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+[data-baseweb="tab-list"] {
+    gap: 15px;
+}
+
+[data-baseweb="tab"] {
+    font-size: 13px;
+    font-weight: 500;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
 
-def money(value):
-    if abs(value) >= 1_000_000:
-        return f"£{value / 1_000_000:,.2f}M"
-    if abs(value) >= 1_000:
-        return f"£{value / 1_000:,.1f}K"
-    return f"£{value:,.2f}"
+# =========================================================
+# FORMATTING UTILITIES
+# =========================================================
+
+def pct(value):
+    if pd.isna(value):
+        return "N/A"
+    return f"{value:+.1f}%"
 
 
-def style_chart(fig, height=380):
-    fig.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="#0B1120",
-        plot_bgcolor="#111B2D",
-        font=dict(color="#CBD5E1", size=12),
-        height=height,
-        margin=dict(l=20, r=20, t=55, b=30),
-        legend=dict(
-            orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            x=0
-        ),
-        hoverlabel=dict(
-            bgcolor="#1E293B",
-            font_color="#FFFFFF"
-        )
-    )
-    fig.update_xaxes(gridcolor="#243247")
-    fig.update_yaxes(gridcolor="#243247")
-    return fig
+def billions(value):
+    if pd.isna(value):
+        return "N/A"
+    return f"${value / 1000:,.1f}B"
 
 
-def insight(message):
+def number(value):
+    if pd.isna(value):
+        return "N/A"
+    return f"{value:,.2f}"
+
+
+def month_label(value):
+    return pd.Timestamp(value).strftime("%B %Y")
+
+
+def insight(message, label="ANALYTICAL TAKEAWAY"):
     st.markdown(
-        f'<div class="insight">{message}</div>',
+        f"""
+        <div class="insight">
+            <div class="insight-label">{label}</div>
+            {message}
+        </div>
+        """,
         unsafe_allow_html=True
     )
 
 
 def section(number, title):
     st.markdown(
-        f'<div class="section-label">ANALYSIS / {number}</div>',
+        f'<div class="section-number">SECTION {number}</div>',
         unsafe_allow_html=True
     )
     st.header(title)
 
 
-# HEADER
-st.markdown(
-    '<div class="eyebrow">COMMERCIAL INTELLIGENCE • RETAIL ANALYTICS</div>',
-    unsafe_allow_html=True
-)
+def source_note(message):
+    st.markdown(
+        f'<div class="source-note">{message}</div>',
+        unsafe_allow_html=True
+    )
 
-st.markdown(
-    '<div class="hero-title">The Revenue Leak.</div>',
-    unsafe_allow_html=True
-)
+
+def style_chart(fig, height=390):
+    fig.update_layout(
+        template="plotly_white",
+        paper_bgcolor=WHITE,
+        plot_bgcolor=WHITE,
+        font=dict(
+            family="Arial, sans-serif",
+            color=NAVY,
+            size=12
+        ),
+        title_font=dict(
+            size=17,
+            color=NAVY
+        ),
+        title_x=0,
+        height=height,
+        margin=dict(
+            l=15, r=30, t=75, b=35
+        ),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            x=0,
+            font=dict(size=11)
+        ),
+        hoverlabel=dict(
+            bgcolor=WHITE,
+            font_color=NAVY
+        )
+    )
+
+    fig.update_xaxes(
+        showgrid=False,
+        linecolor=LIGHT_GREY,
+        zerolinecolor=LIGHT_GREY
+    )
+
+    fig.update_yaxes(
+        gridcolor=LIGHT_GREY,
+        zerolinecolor=GREY
+    )
+
+    return fig
+
+
+def show_chart(fig, height=390):
+    st.plotly_chart(
+        style_chart(fig, height),
+        use_container_width=True,
+        config={"displayModeBar": False}
+    )
+
+
+# =========================================================
+# HEADER
+# =========================================================
 
 st.markdown(
     """
-    <div class="hero-subtitle">
-    Understanding what happens beyond the sale.
-    An exploratory analysis of revenue leakage, customer
-    behavior and commercial performance using real-world
-    retail transaction data.
+    <div class="eyebrow">
+        MARKET INTELLIGENCE / UNITED STATES
+    </div>
+    <div class="top-rule"></div>
+    <div class="hero">Beyond the Sale.</div>
+    <div class="subtitle">
+        U.S. retail performance and commercial intelligence.
+        Exploring demand growth, sector resilience and inventory
+        pressures through data-driven analysis.
     </div>
     """,
     unsafe_allow_html=True
 )
 
-# LOAD DATA
+
+# =========================================================
+# DATA INGESTION
+# =========================================================
+
 try:
     with st.spinner(
-        "Loading and preparing retail transaction data..."
+        "Retrieving official retail economic data..."
     ):
-        raw = load_data()
-        data = clean_data(raw)
+        raw, errors = load_data()
+        data = prepare_data(raw)
+
 except Exception as e:
-    st.error(f"Unable to load the dataset: {e}")
-    st.stop()
-
-# SIDEBAR FILTERS
-st.sidebar.markdown("## Revenue Intelligence")
-st.sidebar.caption("Interactive analytical controls")
-
-countries = sorted(data["Country"].dropna().unique())
-
-selected_countries = st.sidebar.multiselect(
-    "Market / Country",
-    countries,
-    default=[]
-)
-
-min_date = data["InvoiceDate"].min().date()
-max_date = data["InvoiceDate"].max().date()
-
-date_range = st.sidebar.date_input(
-    "Transaction period",
-    value=(min_date, max_date),
-    min_value=min_date,
-    max_value=max_date
-)
-
-if len(date_range) != 2:
-    st.info("Please select a start and end date.")
-    st.stop()
-
-start_date, end_date = date_range
-
-filtered = data[
-    (data["InvoiceDate"] >= pd.Timestamp(start_date))
-    & (
-        data["InvoiceDate"]
-        < pd.Timestamp(end_date) + pd.Timedelta(days=1)
+    st.error(f"Data retrieval failed: {e}")
+    st.info(
+        "The external data source may be temporarily "
+        "unavailable. Please try again later."
     )
+    st.stop()
+
+
+if errors:
+    with st.expander(
+        "Data availability notice",
+        expanded=False
+    ):
+        st.warning(
+            "Some series could not be retrieved. "
+            "Available series are analyzed below."
+        )
+
+        for error in errors:
+            st.write(error)
+
+
+if TOTAL not in data["Series"].unique():
+    st.error(
+        "The primary retail sales series is unavailable."
+    )
+    st.stop()
+
+
+# =========================================================
+# SIDEBAR
+# =========================================================
+
+st.sidebar.markdown("## Retail Intelligence")
+st.sidebar.caption("Analytical controls")
+
+available = data[
+    data["Value"].notna()
 ].copy()
 
-if selected_countries:
-    filtered = filtered[
-        filtered["Country"].isin(selected_countries)
-    ]
+min_year = int(available["Year"].min())
+max_year = int(available["Year"].max())
+
+if min_year == max_year:
+    years = (min_year, max_year)
+else:
+    years = st.sidebar.slider(
+        "Analysis period",
+        min_value=min_year,
+        max_value=max_year,
+        value=(max(min_year, 2022), max_year)
+    )
+
+available_sectors = [
+    name for name in SECTORS
+    if name in available["Series"].unique()
+]
+
+selected_sectors = st.sidebar.multiselect(
+    "Retail sectors",
+    available_sectors,
+    default=available_sectors
+)
+
+filtered = data[
+    data["Year"].between(years[0], years[1])
+].copy()
+
+sector_data = filtered[
+    filtered["Series"].isin(selected_sectors)
+].copy()
 
 st.sidebar.divider()
-st.sidebar.metric("Filtered records", f"{len(filtered):,}")
-st.sidebar.caption(
-    "Leave the country filter empty to include all markets."
-)
 
-st.sidebar.markdown("### Data source")
+st.sidebar.markdown("### Data provenance")
+
 st.sidebar.markdown(
-    "[UCI Online Retail Dataset]"
-    "(https://archive.ics.uci.edu/dataset/352/online+retail)"
-)
-st.sidebar.caption(
-    "Historical UK-based online retail transactions, 2010–2011."
+    "[U.S. Census Bureau]"
+    "(https://www.census.gov/retail/)"
 )
 
-if filtered.empty:
-    st.warning("No transactions match the selected filters.")
+st.sidebar.markdown(
+    "[Federal Reserve Economic Data]"
+    "(https://fred.stlouisfed.org/)"
+)
+
+st.sidebar.caption(
+    "Monthly economic series. "
+    "Source data may be revised after publication."
+)
+
+if st.sidebar.button("Refresh source data"):
+    load_data.clear()
+    prepare_data.clear()
+    st.rerun()
+
+st.sidebar.divider()
+
+st.sidebar.caption(
+    "Independent Python analytics project. "
+    "Not affiliated with the Census Bureau or FRED."
+)
+
+
+# =========================================================
+# EXECUTIVE KPIs
+# =========================================================
+
+kpis = executive_kpis(filtered)
+
+retail = kpis["retail"]
+inventory = kpis["inventory"]
+ratio = kpis["ratio"]
+
+if retail is None:
+    st.warning(
+        "No retail sales observations in this period."
+    )
     st.stop()
 
-kpi = calculate_kpis(filtered)
-
-# EXECUTIVE KPIS
 st.caption(
-    f"{len(filtered):,} analyzed transaction lines  |  "
-    f"{filtered['Country'].nunique()} markets  |  "
-    f"{start_date} to {end_date}"
+    f"Analysis window: {years[0]}–{years[1]}  |  "
+    f"Latest selected retail observation: "
+    f"{month_label(retail['Date'])}"
 )
 
 a, b, c, d = st.columns(4)
 
-a.metric("Gross Sales", money(kpi["gross_sales"]))
-b.metric("Cancellation Value", money(kpi["cancellation_value"]))
-c.metric("Net Transaction Value", money(kpi["net_revenue"]))
-d.metric("Cancellation-to-Sales", f"{kpi['cancellation_rate']:.2f}%")
+a.metric(
+    "Monthly retail & food services sales",
+    billions(retail["Value"])
+)
 
-a, b, c, d = st.columns(4)
+b.metric(
+    "Year-over-year sales growth",
+    pct(retail["YoY"])
+)
 
-a.metric("Sales Orders", f"{kpi['orders']:,}")
-b.metric("Identified Customers", f"{kpi['customers']:,}")
-c.metric("Average Order Value", money(kpi["average_order_value"]))
-d.metric("Repeat Customer Rate", f"{kpi['repeat_rate']:.1f}%")
+c.metric(
+    "Month-over-month sales growth",
+    pct(retail["MoM"])
+)
+
+d.metric(
+    "Inventory-to-sales ratio",
+    number(ratio["Value"]) if ratio is not None else "N/A"
+)
+
+if ratio is not None:
+    st.caption(
+        f"Sales reference: {month_label(retail['Date'])}. "
+        f"Inventory ratio reference: "
+        f"{month_label(ratio['Date'])}. "
+        "Release dates may differ."
+    )
 
 st.divider()
 
+
+# =========================================================
 # NAVIGATION
-overview, leakage, customers, quality, findings = st.tabs([
-    "01 · Commercial Overview",
-    "02 · Revenue Leakage",
-    "03 · Customer Intelligence",
-    "04 · Data & Methodology",
-    "05 · Executive Findings"
+# =========================================================
+
+overview, sectors, inventory_tab, statistics, findings, methodology = st.tabs([
+    "Executive Overview",
+    "Sector Intelligence",
+    "Inventory & Demand",
+    "Statistical Analysis",
+    "Strategic Findings",
+    "Data & Methodology"
 ])
 
-# ANALYTICAL TABLES
-monthly = monthly_performance(filtered)
-products = product_performance(filtered)
-pareto = customer_pareto(filtered)
-rfm = rfm_analysis(filtered)
-retention = cohort_analysis(filtered)
-orders, outlier_threshold = order_outliers(filtered)
+snapshot, comparison_date = sector_snapshot(sector_data)
+risk = growth_risk_matrix(sector_data)
+inventory_gap = inventory_analysis(filtered)
 
-# TAB 1: COMMERCIAL OVERVIEW
+retail_trend = filtered[
+    filtered["Series"] == TOTAL
+].sort_values("Date")
+
+
+# =========================================================
+# 01. EXECUTIVE OVERVIEW
+# =========================================================
+
 with overview:
-    section("01", "Commercial performance")
+
+    section("01", "The state of U.S. retail")
 
     st.markdown(
-        "How does transaction value evolve over time, "
-        "and which markets drive commercial performance?"
+        "A macro-level assessment of retail demand, "
+        "growth momentum and commercial performance."
     )
 
     fig = go.Figure()
 
     fig.add_trace(go.Scatter(
-        x=monthly["Month"],
-        y=monthly["GrossSales"],
-        name="Gross sales",
-        line=dict(color=TEAL, width=3),
-        fill="tozeroy",
-        fillcolor="rgba(45,212,191,0.08)"
+        x=retail_trend["Date"],
+        y=retail_trend["Value"] / 1000,
+        name="Monthly sales",
+        line=dict(color=BLUE, width=2.8)
     ))
 
     fig.add_trace(go.Scatter(
-        x=monthly["Month"],
-        y=monthly["NetRevenue"],
-        name="Net transaction value",
-        line=dict(color=BLUE, width=2, dash="dash")
+        x=retail_trend["Date"],
+        y=retail_trend["Rolling3M"] / 1000,
+        name="Three-month moving average",
+        line=dict(
+            color=LIGHT_BLUE,
+            width=2,
+            dash="dash"
+        )
     ))
 
     fig.update_layout(
-        title="Monthly commercial performance",
-        yaxis_title="Transaction value (£)"
+        title="U.S. retail and food services sales",
+        yaxis_title="USD billions",
+        xaxis_title=""
     )
 
-    st.plotly_chart(
-        style_chart(fig, 420),
-        use_container_width=True
-    )
-
-    peak = monthly.loc[monthly["GrossSales"].idxmax()]
+    show_chart(fig, 420)
 
     insight(
-        f"<b>Revenue pattern:</b> {peak['Month']} recorded "
-        f"the highest gross sales within the selected period "
-        f"at {money(peak['GrossSales'])}. "
-        "Partial months should not be compared directly "
-        "with complete months."
+        f"Monthly retail and food services sales reached "
+        f"<b>{billions(retail['Value'])}</b> in "
+        f"{month_label(retail['Date'])}, with "
+        f"year-over-year nominal growth of "
+        f"<b>{pct(retail['YoY'])}</b>."
     )
 
     left, right = st.columns(2)
 
     with left:
-        market = (
-            filtered.groupby("Country", as_index=False)
-            ["GrossSales"].sum()
-            .nlargest(10, "GrossSales")
-            .sort_values("GrossSales")
+
+        growth = retail_trend.dropna(
+            subset=["YoY"]
         )
 
-        fig = px.bar(
-            market,
-            x="GrossSales",
-            y="Country",
-            orientation="h",
-            title="Top 10 markets by gross sales",
-            color_discrete_sequence=[TEAL]
-        )
-
-        fig.update_layout(
-            xaxis_title="Gross sales (£)",
-            yaxis_title=""
-        )
-
-        st.plotly_chart(
-            style_chart(fig),
-            use_container_width=True
-        )
-
-    with right:
-        best_products = (
-            products.nlargest(10, "GrossSales")
-            .sort_values("GrossSales")
-        )
-
-        fig = px.bar(
-            best_products,
-            x="GrossSales",
-            y="Description",
-            orientation="h",
-            title="Top 10 transaction items by sales",
-            color_discrete_sequence=[BLUE]
-        )
-
-        fig.update_layout(
-            xaxis_title="Gross sales (£)",
-            yaxis_title=""
-        )
-
-        st.plotly_chart(
-            style_chart(fig),
-            use_container_width=True
-        )
-
-    st.subheader("When does purchasing activity peak?")
-
-    sales = filtered[filtered["IsSale"]]
-
-    day_order = [
-        "Monday", "Tuesday", "Wednesday",
-        "Thursday", "Friday", "Saturday", "Sunday"
-    ]
-
-    activity = (
-        sales.groupby(["Day", "Hour"])["InvoiceNo"]
-        .nunique()
-        .unstack(fill_value=0)
-        .reindex(day_order, fill_value=0)
-    )
-
-    if not activity.empty:
-        fig = px.imshow(
-            activity,
-            aspect="auto",
-            color_continuous_scale=[
-                "#111B2D", "#0F766E", "#2DD4BF"
-            ],
-            labels=dict(
-                x="Hour of day",
-                y="Day",
-                color="Orders"
-            ),
-            title="Purchasing activity by day and hour"
-        )
-
-        st.plotly_chart(
-            style_chart(fig, 370),
-            use_container_width=True
-        )
-
-    st.caption(
-        "Activity reflects recorded sales invoices, "
-        "not website traffic or conversion rates."
-    )
-
-# TAB 2: REVENUE LEAKAGE
-with leakage:
-    section("02", "Where is transaction value being lost?")
-
-    st.markdown(
-        "Quantifying recorded cancellations and identifying "
-        "the transaction items associated with the largest reversals."
-    )
-
-    left, right = st.columns(2)
-
-    with left:
-        fig = go.Figure(go.Waterfall(
-            measure=["absolute", "relative", "total"],
-            x=[
-                "Gross sales",
-                "Cancellations",
-                "Net value"
-            ],
-            y=[
-                kpi["gross_sales"],
-                -kpi["cancellation_value"],
-                0
-            ],
-            increasing=dict(marker_color=TEAL),
-            decreasing=dict(marker_color=CORAL),
-            totals=dict(marker_color=BLUE),
-            text=[
-                money(kpi["gross_sales"]),
-                "-" + money(kpi["cancellation_value"]),
-                money(kpi["net_revenue"])
-            ],
-            textposition="outside",
-            connector=dict(line=dict(color="#64748B"))
+        fig = go.Figure(go.Bar(
+            x=growth["Date"],
+            y=growth["YoY"],
+            marker_color=[
+                BLUE if x >= 0 else RED
+                for x in growth["YoY"]
+            ]
         ))
 
         fig.update_layout(
-            title="Gross-to-net transaction value",
-            yaxis_title="Value (£)"
+            title="Year-over-year sales growth",
+            yaxis_title="Growth (%)"
         )
 
-        st.plotly_chart(
-            style_chart(fig),
-            use_container_width=True
-        )
+        show_chart(fig)
 
     with right:
-        fig = px.bar(
-            monthly,
-            x="Month",
-            y="CancellationRate",
-            title="Monthly cancellation-to-sales ratio",
-            color_discrete_sequence=[CORAL]
+
+        growth = retail_trend.dropna(
+            subset=["MoM"]
         )
+
+        fig = go.Figure(go.Bar(
+            x=growth["Date"],
+            y=growth["MoM"],
+            marker_color=[
+                MID_BLUE if x >= 0 else RED
+                for x in growth["MoM"]
+            ]
+        ))
 
         fig.update_layout(
-            yaxis_title="Cancellation value / sales (%)",
-            xaxis_title=""
+            title="Month-over-month sales momentum",
+            yaxis_title="Growth (%)"
         )
 
-        st.plotly_chart(
-            style_chart(fig),
-            use_container_width=True
+        show_chart(fig)
+
+    source_note(
+        "Source: U.S. Census Bureau via FRED, RSAFS. "
+        "Seasonally adjusted nominal sales. "
+        "Growth is not adjusted for inflation."
+    )
+
+    if not snapshot.empty:
+
+        st.subheader(
+            "Growth is uneven across retail sectors"
         )
 
-    insight(
-        f"<b>Commercial exposure:</b> Recorded cancellations "
-        f"total {money(kpi['cancellation_value'])}, equivalent "
-        f"to {kpi['cancellation_rate']:.2f}% of gross sales "
-        "in the selected period. This is a value-based ratio, "
-        "not the percentage of orders cancelled."
-    )
+        chart_data = snapshot.sort_values("YoY")
 
-    top_cancelled = (
-        products[products["CancellationValue"] > 0]
-        .head(15)
-        .sort_values("CancellationValue")
-    )
+        fig = go.Figure(go.Bar(
+            x=chart_data["YoY"],
+            y=chart_data["Series"],
+            orientation="h",
+            marker_color=[
+                BLUE if x >= 0 else RED
+                for x in chart_data["YoY"]
+            ],
+            text=[
+                f"{x:+.1f}%"
+                for x in chart_data["YoY"]
+            ],
+            textposition="outside",
+            cliponaxis=False
+        ))
 
-    fig = px.bar(
-        top_cancelled,
-        x="CancellationValue",
-        y="Description",
-        orientation="h",
-        title="Transaction items with the highest cancellation value",
-        color_discrete_sequence=[CORAL],
-        hover_data=["StockCode", "GrossSales", "CancellationRate"]
-    )
-
-    fig.update_layout(
-        xaxis_title="Cancellation value (£)",
-        yaxis_title=""
-    )
-
-    st.plotly_chart(
-        style_chart(fig, 520),
-        use_container_width=True
-    )
-
-    if not top_cancelled.empty:
-        top_item = products.iloc[0]
-
-        insight(
-            f"<b>Investigation priority:</b> Stock code "
-            f"{top_item['StockCode']} accounts for "
-            f"{money(top_item['CancellationValue'])} "
-            "in recorded cancellations. Investigate transaction "
-            "reversals, fulfillment issues and accounting adjustments "
-            "before attributing the value to a specific cause."
+        fig.update_layout(
+            title=(
+                "Sector growth comparison — "
+                + month_label(comparison_date)
+            ),
+            xaxis_title="Year-over-year growth (%)"
         )
 
-    st.subheader("Detailed cancellation analysis")
+        show_chart(fig, 490)
 
-    st.dataframe(
-        products.head(30),
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "GrossSales": st.column_config.NumberColumn(
-                format="£%.2f"
-            ),
-            "CancellationValue": st.column_config.NumberColumn(
-                format="£%.2f"
-            ),
-            "NetRevenue": st.column_config.NumberColumn(
-                format="£%.2f"
-            ),
-            "CancellationRate": st.column_config.NumberColumn(
-                format="%.2f%%"
-            )
-        }
-    )
 
-    st.download_button(
-        "Download transaction item analysis",
-        products.to_csv(index=False),
-        "product_performance.csv",
-        "text/csv"
-    )
+# =========================================================
+# 02. SECTOR INTELLIGENCE
+# =========================================================
 
-# TAB 3: CUSTOMER INTELLIGENCE
-with customers:
-    section("03", "Customer behavior and retention")
+with sectors:
 
-    st.caption(
-        "Customer analysis excludes transactions without "
-        "a valid customer ID."
-    )
+    section("02", "Where are the growth opportunities?")
 
-    if pareto.empty:
-        st.warning(
-            "No identified purchasing customers "
-            "in the selected period."
+    if snapshot.empty:
+
+        st.info(
+            "Select sectors with sufficient historical data."
         )
 
     else:
-        top_count = max(
-            1, int(np.ceil(len(pareto) * 0.20))
+
+        leader = snapshot.iloc[0]
+        laggard = snapshot.iloc[-1]
+
+        a, b, c = st.columns(3)
+
+        a.metric(
+            "Leading sector growth",
+            pct(leader["YoY"])
         )
 
-        top_share = pareto.iloc[
-            top_count - 1
-        ]["CumulativeRevenuePct"]
+        b.metric(
+            "Lowest sector growth",
+            pct(laggard["YoY"])
+        )
+
+        c.metric(
+            "Growth dispersion",
+            f"{leader['YoY'] - laggard['YoY']:.1f} pp"
+        )
+
+        insight(
+            f"<b>{leader['Series']}</b> leads the selected "
+            f"sector comparison at {pct(leader['YoY'])}, "
+            f"while <b>{laggard['Series']}</b> records "
+            f"{pct(laggard['YoY'])}. The comparison uses "
+            f"the common observation month of "
+            f"{month_label(comparison_date)}."
+        )
+
+        st.subheader("Relative sector performance")
+
+        indexed = indexed_growth(
+            sector_data,
+            selected_sectors
+        )
+
+        if not indexed.empty:
+
+            fig = px.line(
+                indexed,
+                x="Date",
+                y="Index",
+                color="Series",
+                color_discrete_sequence=PALETTE,
+                title="Indexed retail sector performance"
+            )
+
+            fig.add_hline(
+                y=100,
+                line_dash="dot",
+                line_color=GREY
+            )
+
+            fig.update_layout(
+                yaxis_title="Index, common starting month = 100",
+                legend_title=""
+            )
+
+            show_chart(fig, 500)
+
+            source_note(
+                "Indexing allows relative growth comparisons "
+                "between sectors of different absolute sizes."
+            )
+
+        st.subheader("Growth versus volatility")
+
+        if not risk.empty:
+
+            fig = px.scatter(
+                risk,
+                x="Volatility12M",
+                y="YoY",
+                size="Value",
+                color="GrowthProfile",
+                hover_name="Series",
+                size_max=45,
+                color_discrete_map={
+                    "Strong nominal growth": BLUE,
+                    "Moderate growth": LIGHT_BLUE,
+                    "Contracting": RED
+                },
+                title="Retail sector growth-risk matrix"
+            )
+
+            fig.add_hline(
+                y=0,
+                line_dash="dash",
+                line_color=GREY
+            )
+
+            fig.add_vline(
+                x=risk["Volatility12M"].median(),
+                line_dash="dot",
+                line_color=GREY
+            )
+
+            fig.update_layout(
+                xaxis_title="12-month sales growth volatility (%)",
+                yaxis_title="Year-over-year growth (%)",
+                legend_title=""
+            )
+
+            show_chart(fig, 460)
+
+            source_note(
+                "Bubble size represents monthly nominal sales. "
+                "Volatility is the rolling standard deviation "
+                "of monthly growth. It is not a forecast of risk."
+            )
+
+        st.subheader("Sector performance scorecard")
+
+        scorecard = snapshot[[
+            "Series",
+            "Value",
+            "YoY",
+            "MoM",
+            "Volatility12M"
+        ]].copy()
+
+        scorecard["Value"] = scorecard["Value"] / 1000
+
+        scorecard.columns = [
+            "Retail sector",
+            "Monthly sales ($B)",
+            "YoY growth (%)",
+            "MoM growth (%)",
+            "12M volatility (%)"
+        ]
+
+        st.dataframe(
+            scorecard.round(2),
+            hide_index=True,
+            use_container_width=True
+        )
+
+        st.download_button(
+            "Download sector scorecard",
+            scorecard.to_csv(index=False),
+            "retail_sector_scorecard.csv",
+            "text/csv"
+        )
+
+
+# =========================================================
+# 03. INVENTORY AND DEMAND
+# =========================================================
+
+with inventory_tab:
+
+    section("03", "Inventory pressures and demand")
+
+    st.markdown(
+        "Examining whether inventory accumulation "
+        "is moving in line with commercial demand."
+    )
+
+    inventory_trend = filtered[
+        filtered["Series"] == INVENTORY
+    ].dropna(subset=["Value"])
+
+    ratio_trend = filtered[
+        filtered["Series"] == RATIO
+    ].dropna(subset=["Value"])
+
+    a, b = st.columns(2)
+
+    a.metric(
+        "Latest retail inventories",
+        billions(inventory["Value"])
+        if inventory is not None else "N/A"
+    )
+
+    b.metric(
+        "Inventory year-over-year growth",
+        pct(inventory["YoY"])
+        if inventory is not None else "N/A"
+    )
+
+    if inventory is not None:
+        st.caption(
+            "Inventory reference month: "
+            + month_label(inventory["Date"])
+        )
+
+    if not ratio_trend.empty:
+
+        fig = px.line(
+            ratio_trend,
+            x="Date",
+            y="Value",
+            title="Retail inventory-to-sales ratio",
+            color_discrete_sequence=[BLUE]
+        )
+
+        fig.update_traces(line_width=3)
+
+        fig.add_hline(
+            y=ratio_trend["Value"].median(),
+            line_dash="dot",
+            line_color=GREY,
+            annotation_text="Period median"
+        )
+
+        fig.update_layout(
+            yaxis_title="Inventory-to-sales ratio"
+        )
+
+        show_chart(fig, 400)
+
+        insight(
+            "A rising inventory-to-sales ratio may indicate "
+            "that inventories are accumulating relative to "
+            "sales. It can also reflect deliberate inventory "
+            "investment or changes in product mix."
+        )
+
+    if not inventory_gap.empty:
 
         fig = go.Figure()
 
         fig.add_trace(go.Scatter(
-            x=pareto["CustomerPct"],
-            y=pareto["CumulativeRevenuePct"],
-            fill="tozeroy",
-            fillcolor="rgba(45,212,191,0.10)",
-            line=dict(color=TEAL, width=3),
-            name="Observed concentration"
+            x=inventory_gap["Date"],
+            y=inventory_gap[INVENTORY],
+            name="Retail inventory growth",
+            line=dict(color=BLUE, width=3)
         ))
 
         fig.add_trace(go.Scatter(
-            x=[0, 100],
-            y=[0, 100],
-            line=dict(color="#64748B", dash="dash"),
-            name="Equal distribution"
+            x=inventory_gap["Date"],
+            y=inventory_gap[TOTAL],
+            name="Retail and food services sales growth",
+            line=dict(color=MID_BLUE, width=2, dash="dash")
         ))
 
-        fig.add_vline(
-            x=20,
-            line_dash="dot",
-            line_color=GOLD
+        fig.update_layout(
+            title="Inventory growth versus demand growth",
+            yaxis_title="Year-over-year growth (%)"
         )
+
+        show_chart(fig, 410)
+
+        fig = go.Figure(go.Bar(
+            x=inventory_gap["Date"],
+            y=inventory_gap["GrowthGap"],
+            marker_color=[
+                RED if x > 0 else BLUE
+                for x in inventory_gap["GrowthGap"]
+            ]
+        ))
 
         fig.update_layout(
-            title="Pareto analysis: customer revenue concentration",
-            xaxis_title="Cumulative share of customers (%)",
-            yaxis_title="Cumulative share of gross sales (%)"
+            title="Inventory-demand growth gap",
+            yaxis_title="Percentage points"
         )
 
-        st.plotly_chart(
-            style_chart(fig, 410),
-            use_container_width=True
+        show_chart(fig, 360)
+
+        latest_gap = inventory_gap.iloc[-1]
+
+        gap_value = latest_gap["GrowthGap"]
+
+        direction = (
+            "outpaced"
+            if gap_value > 0
+            else "trailed"
         )
 
         insight(
-            f"<b>Customer concentration:</b> The top approximately "
-            f"20% of identified customers account for "
-            f"{top_share:.1f}% of identified-customer gross sales. "
-            "This measures revenue dependency, not customer profitability."
+            f"In {month_label(latest_gap['Date'])}, "
+            f"retail inventory growth {direction} retail "
+            f"and food services sales growth by "
+            f"<b>{abs(gap_value):.1f} percentage points</b>. "
+            "This is a directional commercial indicator, "
+            "not a measurement of excess stock or financial loss."
         )
 
-        st.subheader("RFM customer segmentation")
+    else:
+
+        st.info(
+            "Sufficient matched inventory and sales "
+            "observations are not available."
+        )
+
+    source_note(
+        "Sources: RETAILIMSA, RETAILIRSA and RSAFS via FRED. "
+        "Inventory and retail-plus-food-services sales have "
+        "different coverage. The growth gap is indicative, "
+        "not a like-for-like inventory efficiency measure."
+    )
+
+
+# =========================================================
+# 04. STATISTICAL ANALYSIS
+# =========================================================
+
+with statistics:
+
+    section("04", "Understanding statistical patterns")
+
+    st.subheader("Correlation across retail sectors")
+
+    corr = correlation_matrix(sector_data)
+
+    if not corr.empty:
+
+        fig = px.imshow(
+            corr,
+            text_auto=".2f",
+            aspect="auto",
+            zmin=-1,
+            zmax=1,
+            color_continuous_scale=[
+                RED,
+                WHITE,
+                BLUE
+            ],
+            title="Pearson correlation of monthly growth rates"
+        )
+
+        show_chart(fig, 560)
+
+        insight(
+            "Positive correlations indicate sectors that "
+            "historically moved in similar directions. "
+            "Negative correlations indicate opposing "
+            "movements. Correlation does not establish causation."
+        )
+
+        source_note(
+            "Pearson correlations use monthly growth rates, "
+            "with a minimum of 12 paired observations. "
+            "Missing values are excluded pairwise."
+        )
+
+    else:
+
+        st.info(
+            "Insufficient selected sector data "
+            "for correlation analysis."
+        )
+
+    st.subheader("Monthly growth patterns")
+
+    pattern_series = st.selectbox(
+        "Select series for growth analysis",
+        [TOTAL] + selected_sectors
+    )
+
+    seasonal = seasonal_patterns(
+        filtered,
+        pattern_series
+    )
+
+    if not seasonal.empty:
+
+        seasonal.columns = [
+            "Jan", "Feb", "Mar", "Apr",
+            "May", "Jun", "Jul", "Aug",
+            "Sep", "Oct", "Nov", "Dec"
+        ]
+
+        fig = px.imshow(
+            seasonal,
+            text_auto=".1f",
+            aspect="auto",
+            color_continuous_scale=[
+                RED, WHITE, BLUE
+            ],
+            color_continuous_midpoint=0,
+            labels={"color": "Growth (%)"},
+            title="Monthly sales growth by calendar period"
+        )
+
+        show_chart(fig, 370)
+
+        source_note(
+            "The underlying sales series are seasonally "
+            "adjusted. This chart shows remaining monthly "
+            "growth variation, not raw seasonal demand."
+        )
+
+    st.subheader("Unusual growth observations")
+
+    anomaly_data = filtered[
+        filtered["Series"] == pattern_series
+    ].dropna(subset=["MoM"])
+
+    anomalies = anomaly_data[
+        anomaly_data["Anomaly"]
+    ]
+
+    fig = go.Figure()
+
+    fig.add_trace(go.Scatter(
+        x=anomaly_data["Date"],
+        y=anomaly_data["MoM"],
+        mode="lines",
+        name="Monthly growth",
+        line=dict(color=BLUE, width=2)
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=anomalies["Date"],
+        y=anomalies["MoM"],
+        mode="markers",
+        name="Flagged observation",
+        marker=dict(
+            color=RED,
+            size=10
+        )
+    ))
+
+    fig.update_layout(
+        title="Rolling Z-score anomaly detection",
+        yaxis_title="Monthly growth (%)"
+    )
+
+    show_chart(fig, 400)
+
+    insight(
+        f"<b>{len(anomalies)}</b> observations were flagged "
+        "as unusual relative to the preceding 12 months. "
+        "These are statistical investigation signals, "
+        "not evidence of data errors or business failures."
+    )
+
+    source_note(
+        "An anomaly is flagged when the absolute Z-score "
+        "is at least 2, using the previous 12 monthly "
+        "growth observations as the reference window."
+    )
+
+    st.subheader("Growth distribution across sectors")
+
+    distribution = sector_data.dropna(
+        subset=["MoM"]
+    )
+
+    if not distribution.empty:
+
+        fig = px.box(
+            distribution,
+            x="MoM",
+            y="Series",
+            orientation="h",
+            color_discrete_sequence=[BLUE],
+            points="outliers",
+            title="Distribution of monthly sector growth"
+        )
+
+        fig.update_layout(
+            xaxis_title="Monthly growth (%)",
+            yaxis_title=""
+        )
+
+        show_chart(fig, 510)
+
+
+# =========================================================
+# 05. STRATEGIC FINDINGS
+# =========================================================
+
+with findings:
+
+    section("05", "From data to commercial decisions")
+
+    st.markdown(
+        "An executive interpretation of the selected "
+        "market conditions and analytical results."
+    )
+
+    st.subheader("01 — Monitor demand momentum")
+
+    insight(
+        f"Retail and food services sales reached "
+        f"<b>{billions(retail['Value'])}</b> in "
+        f"{month_label(retail['Date'])}. "
+        f"Annual nominal growth was "
+        f"{pct(retail['YoY'])}, while monthly growth "
+        f"was {pct(retail['MoM'])}.",
+        label="EVIDENCE"
+    )
+
+    st.markdown(
+        "**Management implication:** Use both annual "
+        "and monthly growth to distinguish longer-term "
+        "performance from short-term changes in demand."
+    )
+
+    st.divider()
+
+    st.subheader("02 — Prioritize sector opportunities")
+
+    if not snapshot.empty:
+
+        leader = snapshot.iloc[0]
+        laggard = snapshot.iloc[-1]
+
+        insight(
+            f"{leader['Series']} leads the selected "
+            f"sector comparison at "
+            f"<b>{pct(leader['YoY'])}</b>, while "
+            f"{laggard['Series']} records "
+            f"{pct(laggard['YoY'])}.",
+            label="EVIDENCE"
+        )
 
         st.markdown(
-            "Customers are grouped using recency, frequency "
-            "and monetary value to identify potential "
-            "retention and engagement opportunities."
+            "**Management implication:** Investigate "
+            "the drivers of sector growth before "
+            "allocating commercial resources. "
+            "Complement nominal growth with profitability, "
+            "market share and inflation-adjusted demand."
         )
 
-        segments = (
-            rfm.groupby("Segment", as_index=False)
-            .agg(
-                Customers=("CustomerID", "count"),
-                Revenue=("Monetary", "sum")
-            )
-        )
+    else:
 
-        left, right = st.columns(2)
+        st.info("Insufficient comparable sector data.")
 
-        with left:
-            fig = px.pie(
-                segments,
-                names="Segment",
-                values="Customers",
-                hole=0.65,
-                title="Customer segment composition",
-                color_discrete_sequence=COLORS
-            )
+    st.divider()
 
-            st.plotly_chart(
-                style_chart(fig),
-                use_container_width=True
-            )
+    st.subheader("03 — Evaluate inventory exposure")
 
-        with right:
-            fig = px.bar(
-                segments.sort_values("Revenue"),
-                x="Revenue",
-                y="Segment",
-                orientation="h",
-                title="Gross sales by customer segment",
-                color_discrete_sequence=[TEAL]
-            )
+    if not inventory_gap.empty:
 
-            st.plotly_chart(
-                style_chart(fig),
-                use_container_width=True
-            )
-
-        fig = px.scatter(
-            rfm,
-            x="Recency",
-            y="Monetary",
-            color="Segment",
-            size="Frequency",
-            size_max=22,
-            log_y=True,
-            opacity=0.65,
-            color_discrete_sequence=COLORS,
-            title="Customer value versus purchasing recency",
-            hover_data=["CustomerID", "Frequency"]
-        )
-
-        fig.update_layout(
-            xaxis_title="Days since last purchase",
-            yaxis_title="Gross customer sales (£, log scale)"
-        )
-
-        st.plotly_chart(
-            style_chart(fig, 440),
-            use_container_width=True
-        )
-
-        at_risk = rfm[rfm["Segment"] == "At Risk"]
+        gap = inventory_gap.iloc[-1]
 
         insight(
-            f"<b>Retention opportunity:</b> "
-            f"{len(at_risk):,} customers fall into the "
-            f"rule-based At Risk segment, representing "
-            f"{money(at_risk['Monetary'].sum())} in historical "
-            "gross sales. This is a prioritization signal, "
-            "not a prediction of future churn."
+            f"The latest matched inventory-demand growth "
+            f"gap is <b>{gap['GrowthGap']:+.1f} "
+            f"percentage points</b> for "
+            f"{month_label(gap['Date'])}.",
+            label="EVIDENCE"
         )
 
-        st.subheader("Monthly cohort retention")
-
-        if not retention.empty:
-            fig = px.imshow(
-                retention,
-                text_auto=".1f",
-                aspect="auto",
-                zmin=0,
-                zmax=100,
-                color_continuous_scale=[
-                    "#111B2D", "#0F766E", "#2DD4BF"
-                ],
-                labels=dict(
-                    x="Months since first observed purchase",
-                    y="First observed purchase month",
-                    color="Retention (%)"
-                ),
-                title="Customer cohort retention matrix"
-            )
-
-            st.plotly_chart(
-                style_chart(fig, 480),
-                use_container_width=True
-            )
-
-        st.caption(
-            "Cohorts use the first purchase observed within "
-            "the selected period. Blank cells represent "
-            "unobserved future months. Partial months and "
-            "earlier purchases outside the dataset can affect retention."
+        st.markdown(
+            "**Management implication:** Evaluate inventory "
+            "turnover, product-level demand forecasts and "
+            "working capital requirements before changing "
+            "purchasing or replenishment policies."
         )
 
-        st.download_button(
-            "Download customer segmentation",
-            rfm.to_csv(index=False),
-            "customer_segments.csv",
-            "text/csv"
+    else:
+
+        st.info("Insufficient matched inventory data.")
+
+    st.divider()
+
+    st.subheader("04 — Build an early-warning framework")
+
+    if not risk.empty:
+
+        volatile = risk.sort_values(
+            "Volatility12M",
+            ascending=False
+        ).iloc[0]
+
+        insight(
+            f"{volatile['Series']} exhibits the highest "
+            f"recent monthly growth volatility among "
+            f"the selected comparable sectors, at "
+            f"<b>{volatile['Volatility12M']:.2f}%</b>.",
+            label="EVIDENCE"
         )
 
-# TAB 4: DATA AND METHODOLOGY
-with quality:
-    section("04", "Data quality and analytical methodology")
+    st.markdown(
+        "**Management implication:** Combine volatility "
+        "monitoring and anomaly detection with external "
+        "economic indicators to investigate emerging "
+        "commercial risks."
+    )
+
+    st.divider()
+
+    st.subheader("Proposed executive monitoring framework")
+
+    monitoring = pd.DataFrame({
+        "Indicator": [
+            "Retail sales growth",
+            "Sector growth dispersion",
+            "Inventory-to-sales ratio",
+            "Inventory-demand growth gap",
+            "Growth volatility",
+            "Statistical anomalies"
+        ],
+        "Frequency": [
+            "Monthly",
+            "Monthly",
+            "Monthly",
+            "Monthly",
+            "Monthly",
+            "Monthly"
+        ],
+        "Suggested owner": [
+            "Commercial Strategy",
+            "Market Intelligence",
+            "Supply Chain",
+            "Finance / Operations",
+            "Risk Analytics",
+            "Data Analytics"
+        ]
+    })
+
+    st.dataframe(
+        monitoring,
+        hide_index=True,
+        use_container_width=True
+    )
+
+    source_note(
+        "Recommendations are proposed management actions "
+        "derived from descriptive analysis. They are not "
+        "verified intervention outcomes."
+    )
+
+
+# =========================================================
+# 06. DATA AND METHODOLOGY
+# =========================================================
+
+with methodology:
+
+    section("06", "Research methodology and reproducibility")
+
+    st.markdown("""
+    ### Research objective
+
+    Assess the performance of the U.S. retail industry
+    through demand trends, sector benchmarking,
+    inventory indicators and statistical analysis.
+
+    ### Data source
+
+    Official U.S. Census Bureau economic series distributed
+    through Federal Reserve Economic Data (FRED).
+
+    The application retrieves available monthly observations
+    beginning in 2019. The dashboard defaults to a more
+    recent analytical window.
+
+    ### Analytical pipeline
+
+    1. Retrieve monthly economic series using Python.
+    2. Validate response formats and numeric observations.
+    3. Standardize dates and remove duplicate series-date records.
+    4. Reindex observations to calendar months.
+    5. Engineer growth, moving-average and volatility features.
+    6. Benchmark retail sectors using a common reference month.
+    7. Conduct correlation and anomaly analysis.
+    8. Translate descriptive findings into management implications.
+    """)
 
     audit = data_quality(raw, data)
 
     cols = st.columns(3)
 
     for i, (label, value) in enumerate(audit.items()):
-        cols[i % 3].metric(label, f"{value:,}")
+        cols[i % 3].metric(
+            label,
+            f"{value:,}"
+        )
 
-    st.markdown("### Missing-value assessment")
+    st.subheader("Source coverage and freshness")
 
-    missing = (
-        raw.isna().sum()
-        .reset_index()
-        .rename(columns={
-            "index": "Field",
-            0: "MissingRecords"
-        })
-    )
+    coverage = source_coverage(data)
 
-    missing["MissingPct"] = (
-        missing["MissingRecords"] / len(raw) * 100
-    )
-
-    fig = px.bar(
-        missing,
-        x="Field",
-        y="MissingPct",
-        title="Missing values in the original dataset",
-        color_discrete_sequence=[GOLD]
-    )
-
-    fig.update_layout(yaxis_title="Missing records (%)")
-
-    st.plotly_chart(
-        style_chart(fig, 330),
+    st.dataframe(
+        coverage,
+        hide_index=True,
         use_container_width=True
     )
 
-    st.subheader("Order value distribution and outliers")
+    st.subheader("Data dictionary")
 
-    if not orders.empty:
-        fig = px.box(
-            orders,
-            x="OrderValue",
-            log_x=True,
-            points="outliers",
-            color_discrete_sequence=[TEAL],
-            title="Sales order value distribution (log scale)"
-        )
-
-        st.plotly_chart(
-            style_chart(fig, 280),
-            use_container_width=True
-        )
-
-        outlier_count = int(orders["IsOutlier"].sum())
-
-        insight(
-            f"<b>Outlier assessment:</b> {outlier_count:,} "
-            f"sales orders exceed the upper IQR threshold "
-            f"of {money(outlier_threshold)}. "
-            "These orders are retained because unusually "
-            "large purchases may be legitimate wholesale activity."
-        )
-
-    st.markdown("""
-    ### Analytical definitions
-
-    | Metric | Definition |
-    |---|---|
-    | Gross sales | Positive quantity × positive unit price for sales |
-    | Cancellation value | Absolute value of negative-quantity cancellation invoices |
-    | Net transaction value | Gross sales minus cancellation value |
-    | Cancellation-to-sales ratio | Cancellation value divided by gross sales |
-    | Repeat customer rate | Share of identified purchasing customers with multiple sales invoices |
-    | Recency | Days since last purchase relative to the analysis snapshot |
-    | Frequency | Number of distinct sales invoices |
-    | Monetary | Total gross customer sales |
-    | Cohort retention | Share of a first-observed-purchase cohort purchasing in a subsequent month |
-    | Outliers | Order values above Q3 + 1.5 × IQR |
-
-    ### Data preparation
-
-    - Parsed invoice dates and numeric transaction fields.
-    - Excluded invalid and non-positive unit prices.
-    - Separated sales from recorded cancellation invoices.
-    - Retained missing customer IDs for commercial analysis.
-    - Excluded missing customer IDs from customer analysis.
-    - Audited exact duplicate rows without automatically deleting them.
-    - Engineered transaction value, month, day and hour features.
-
-    ### Limitations
-
-    - The dataset is historical and represents one retailer.
-    - Cancellation records do not reveal the reason for reversal.
-    - Transaction value is not audited revenue or profit.
-    - Some stock codes may represent charges or adjustments rather than merchandise.
-    - RFM segments are heuristic and depend on the selected period.
-    - First observed purchases are not necessarily first-ever purchases.
-    - Descriptive associations do not establish causality.
-    - The final month in the original dataset is incomplete.
-    """)
-
-    st.subheader("Explore the cleaned data")
+    dictionary = pd.DataFrame([
+        {
+            "Metric": "MoM growth",
+            "Definition": "(Current / previous month - 1) × 100"
+        },
+        {
+            "Metric": "YoY growth",
+            "Definition": "(Current / same month last year - 1) × 100"
+        },
+        {
+            "Metric": "Rolling average",
+            "Definition": "Mean of the latest three monthly values"
+        },
+        {
+            "Metric": "Indexed performance",
+            "Definition": "Value relative to common starting month = 100"
+        },
+        {
+            "Metric": "Growth volatility",
+            "Definition": "12-month standard deviation of MoM growth"
+        },
+        {
+            "Metric": "Growth gap",
+            "Definition": "Inventory YoY growth minus sales YoY growth"
+        },
+        {
+            "Metric": "Z-score",
+            "Definition": "Deviation from previous 12-month mean in standard deviations"
+        },
+        {
+            "Metric": "Pearson correlation",
+            "Definition": "Linear association between monthly growth rates"
+        }
+    ])
 
     st.dataframe(
-        filtered.head(1000),
-        use_container_width=True,
-        hide_index=True
+        dictionary,
+        hide_index=True,
+        use_container_width=True
+    )
+
+    st.markdown("""
+    ### Research limitations
+
+    - Sales values are nominal and not adjusted for inflation.
+    - Aggregated industry data does not contain individual
+      customer transactions.
+    - Profitability, cancellations and customer churn
+      cannot be measured directly.
+    - Economic series may be revised after publication.
+    - Release dates and latest observation months may differ.
+    - Inventory and sales series have different industry coverage.
+    - The growth-risk matrix uses descriptive volatility,
+      not a predictive risk model.
+    - Correlations and statistical anomalies do not
+      establish causation.
+    - The selected sectors do not necessarily represent
+      the entire retail industry.
+    - Growth categories are heuristic, not validated
+      investment or business classifications.
+    """)
+
+    st.subheader("Official source references")
+
+    for name, series_id in SERIES.items():
+
+        st.markdown(
+            f"[{name} — {series_id}]"
+            f"(https://fred.stlouisfed.org/series/{series_id})"
+        )
+
+    st.subheader("Explore the analytical dataset")
+
+    st.dataframe(
+        filtered.sort_values(
+            ["Date", "Series"],
+            ascending=[False, True]
+        ).head(500),
+        hide_index=True,
+        use_container_width=True
     )
 
     st.download_button(
-        "Download filtered dataset",
+        "Download analytical dataset",
         filtered.to_csv(index=False),
-        "retail_cleaned_data.csv",
+        "us_retail_intelligence.csv",
         "text/csv"
     )
 
-# TAB 5: EXECUTIVE FINDINGS
-with findings:
-    section("05", "Executive findings")
 
-    st.markdown(
-        "A decision-oriented summary of the analytical "
-        "results for the currently selected filters."
-    )
-
-    st.subheader("01 — Protect transaction value")
-
-    insight(
-        f"Recorded cancellations represent "
-        f"<b>{money(kpi['cancellation_value'])}</b> "
-        f"or {kpi['cancellation_rate']:.2f}% of gross sales."
-    )
-
-    st.markdown(
-        "**Recommended action:** Establish a weekly "
-        "cancellation-value monitoring process and investigate "
-        "high-value reversal categories before implementing "
-        "operational changes."
-    )
-
-    st.divider()
-    st.subheader("02 — Understand revenue concentration")
-
-    if not pareto.empty:
-        insight(
-            f"The top approximately 20% of identified customers "
-            f"generate <b>{top_share:.1f}%</b> of their group's "
-            "gross sales."
-        )
-
-        st.markdown(
-            "**Recommended action:** Prioritize high-value "
-            "customer relationships while evaluating opportunities "
-            "to diversify the customer revenue base."
-        )
-
-    else:
-        st.info("Insufficient identified customer data.")
-
-    st.divider()
-    st.subheader("03 — Strengthen customer retention")
-
-    insight(
-        f"The observed repeat customer rate is "
-        f"<b>{kpi['repeat_rate']:.1f}%</b>."
-    )
-
-    st.markdown(
-        "**Recommended action:** Use cohort analysis and "
-        "RFM segmentation to design targeted engagement "
-        "experiments. Measure incremental repeat purchasing "
-        "against a comparison group."
-    )
-
-    st.divider()
-    st.subheader("04 — Improve analytical visibility")
-
-    missing_ids = int(filtered["CustomerID"].isna().sum())
-    missing_pct = missing_ids / len(filtered) * 100
-
-    insight(
-        f"<b>{missing_pct:.1f}%</b> of selected transaction "
-        "lines lack a customer identifier."
-    )
-
-    st.markdown(
-        "**Recommended action:** Improve customer identification "
-        "and transaction data capture to support more reliable "
-        "retention and customer-level reporting."
-    )
-
-    st.divider()
-
-    st.markdown("""
-    ### Proposed monitoring framework
-
-    | KPI | Review frequency | Suggested owner |
-    |---|---|---|
-    | Cancellation-to-sales ratio | Weekly | Commercial Operations |
-    | High-value transaction reversals | Weekly | Finance / Operations |
-    | Repeat customer rate | Monthly | CRM / Marketing |
-    | Customer concentration | Monthly | Commercial Strategy |
-    | Customer ID completeness | Weekly | Data Operations |
-
-    These recommendations are analytical hypotheses and
-    proposed business actions, not verified intervention outcomes.
-    """)
-
+# =========================================================
 # FOOTER
+# =========================================================
+
 st.divider()
 
 st.markdown(
     """
-    **THE REVENUE LEAK** · Independent Data Analytics Project
+    <div class="eyebrow">
+        BEYOND THE SALE / INDEPENDENT ANALYTICS RESEARCH
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 
-    Built with Python, Pandas, NumPy, Plotly and Streamlit.
-
-    Dataset: Chen, D. (2015). Online Retail.
-    UCI Machine Learning Repository.
-    [Dataset and attribution](https://doi.org/10.24432/C5BW33).
-    CC BY 4.0.
-    """
+st.caption(
+    "Built with Python, Pandas, NumPy, Plotly and Streamlit. "
+    "Data: U.S. Census Bureau via FRED. "
+    "Independent educational and portfolio project."
 )
