@@ -6,6 +6,13 @@ official U.S. economic data into actionable insights for
 commercial strategy, demand monitoring, sector benchmarking,
 and inventory planning.
 
+## Live Dashboard
+
+[Explore Beyond the Sale](https://revenue-blind-spot.streamlit.app/)
+
+An interactive commercial intelligence platform powered by
+official U.S. retail and economic data.
+
 ## Business Problem
 
 Retail decision-makers operate in an environment characterized
