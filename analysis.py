@@ -1,382 +1,463 @@
+import io
+import requests
 import pandas as pd
 import numpy as np
-import requests
-import zipfile
-import io
 import streamlit as st
 
-DATA_URL = (
-    "https://archive.ics.uci.edu/static/public/352/"
-    "online+retail.zip"
-)
+# =========================================================
+# DATA SOURCE
+# U.S. Census Bureau data distributed through FRED
+# =========================================================
+
+SERIES = {
+    "Total retail and food services": "RSAFS",
+    "Motor vehicles and parts": "RSMVPD",
+    "Grocery stores": "RSGCS",
+    "Food services and drinking places": "RSFSDP",
+    "Clothing and accessories": "RSCCAS",
+    "Nonstore retailers": "RSNSR",
+    "Building materials and garden equipment": "RSBMGES",
+    "Furniture and home furnishings": "RSFHFS",
+    "Electronics and appliances": "RSEAS",
+    "Health and personal care": "RSDBS",
+    "Sporting goods and hobbies": "RSSGHBMS",
+    "General merchandise": "RSGMS",
+    "Retail inventories": "RETAILIMSA",
+    "Inventory-to-sales ratio": "RETAILIRSA"
+}
+
+TOTAL = "Total retail and food services"
+INVENTORY = "Retail inventories"
+RATIO = "Inventory-to-sales ratio"
+
+SECTORS = [
+    name for name in SERIES
+    if name not in [TOTAL, INVENTORY, RATIO]
+]
 
 
-# 1. DATA INGESTION
-@st.cache_data(show_spinner=False)
-def load_data():
-    response = requests.get(DATA_URL, timeout=120)
+# =========================================================
+# 1. AUTOMATED DATA INGESTION
+# =========================================================
+
+def fetch_series(series_id):
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+
+    response = requests.get(
+        url,
+        params={
+            "id": series_id,
+            "cosd": "2019-01-01"
+        },
+        timeout=25
+    )
+
     response.raise_for_status()
 
-    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-        filename = next(
-            name for name in archive.namelist()
-            if name.lower().endswith(".xlsx")
-        )
+    df = pd.read_csv(io.StringIO(response.text))
 
-        with archive.open(filename) as file:
-            df = pd.read_excel(
-                io.BytesIO(file.read()),
-                engine="openpyxl"
-            )
+    if df.shape[1] != 2:
+        raise ValueError("Unexpected source format")
+
+    df.columns = ["Date", "Value"]
+
+    df["Date"] = pd.to_datetime(
+        df["Date"], errors="coerce"
+    )
+
+    df["Value"] = pd.to_numeric(
+        df["Value"], errors="coerce"
+    )
+
+    df = (
+        df.dropna(subset=["Date"])
+        .drop_duplicates(subset=["Date"])
+        .sort_values("Date")
+    )
+
+    if df["Value"].notna().sum() == 0:
+        raise ValueError("No valid observations")
 
     return df
 
 
-# 2. DATA CLEANING & FEATURE ENGINEERING
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_data():
+    from concurrent.futures import ThreadPoolExecutor
+
+    frames = []
+    errors = []
+
+    def retrieve(item):
+        name, series_id = item
+
+        try:
+            df = fetch_series(series_id)
+            df["Series"] = name
+            df["SeriesID"] = series_id
+            return df, None
+
+        except Exception as e:
+            return None, f"{name}: {str(e)}"
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        results = executor.map(
+            retrieve, SERIES.items()
+        )
+
+        for frame, error in results:
+            if frame is not None:
+                frames.append(frame)
+
+            if error:
+                errors.append(error)
+
+    if not frames:
+        raise RuntimeError(
+            "No data could be retrieved from FRED."
+        )
+
+    raw = pd.concat(frames, ignore_index=True)
+
+    return raw, errors
+
+
+# =========================================================
+# 2. DATA CLEANING AND FEATURE ENGINEERING
+# =========================================================
+
 @st.cache_data(show_spinner=False)
-def clean_data(raw):
+def prepare_data(raw):
     df = raw.copy()
 
-    df["InvoiceNo"] = df["InvoiceNo"].astype(str)
-    df["StockCode"] = df["StockCode"].astype(str)
+    df["Date"] = pd.to_datetime(df["Date"])
 
-    df["InvoiceDate"] = pd.to_datetime(
-        df["InvoiceDate"], errors="coerce"
+    df["Value"] = pd.to_numeric(
+        df["Value"], errors="coerce"
     )
 
-    df["Quantity"] = pd.to_numeric(
-        df["Quantity"], errors="coerce"
+    df = df.drop_duplicates(
+        subset=["Series", "Date"]
     )
 
-    df["UnitPrice"] = pd.to_numeric(
-        df["UnitPrice"], errors="coerce"
+    df = df.sort_values(["Series", "Date"])
+
+    frames = []
+
+    for name, group in df.groupby("Series"):
+        group = group.set_index("Date").sort_index()
+
+        # Reindex to calendar months so missing months
+        # do not distort growth calculations.
+        group = group.asfreq("MS")
+
+        group["Series"] = name
+        group["SeriesID"] = SERIES[name]
+
+        group["MoM"] = (
+            group["Value"].pct_change(
+                periods=1, fill_method=None
+            ) * 100
+        )
+
+        group["YoY"] = (
+            group["Value"].pct_change(
+                periods=12, fill_method=None
+            ) * 100
+        )
+
+        group["Rolling3M"] = (
+            group["Value"]
+            .rolling(3, min_periods=3)
+            .mean()
+        )
+
+        group["Volatility12M"] = (
+            group["MoM"]
+            .rolling(12, min_periods=12)
+            .std()
+        )
+
+        historical_mean = (
+            group["MoM"]
+            .shift(1)
+            .rolling(12, min_periods=12)
+            .mean()
+        )
+
+        historical_std = (
+            group["MoM"]
+            .shift(1)
+            .rolling(12, min_periods=12)
+            .std()
+            .replace(0, np.nan)
+        )
+
+        group["ZScore"] = (
+            group["MoM"] - historical_mean
+        ) / historical_std
+
+        group["Anomaly"] = (
+            group["ZScore"].abs() >= 2
+        )
+
+        frames.append(group.reset_index())
+
+    result = pd.concat(
+        frames, ignore_index=True
     )
 
-    df = df.dropna(
-        subset=["InvoiceDate", "Quantity", "UnitPrice"]
+    result["Year"] = result["Date"].dt.year
+    result["Month"] = result["Date"].dt.month
+
+    result = result.replace(
+        [np.inf, -np.inf], np.nan
     )
 
-    df = df[df["UnitPrice"] > 0].copy()
-
-    df["Description"] = (
-        df["Description"]
-        .fillna("Unknown product")
-        .str.strip()
-    )
-
-    df["IsCancellation"] = (
-        df["InvoiceNo"].str.upper().str.startswith("C")
-        & (df["Quantity"] < 0)
-    )
-
-    df["IsSale"] = (
-        ~df["InvoiceNo"].str.upper().str.startswith("C")
-        & (df["Quantity"] > 0)
-    )
-
-    df = df[
-        df["IsSale"] | df["IsCancellation"]
-    ].copy()
-
-    df["TransactionValue"] = (
-        df["Quantity"] * df["UnitPrice"]
-    )
-
-    df["GrossSales"] = np.where(
-        df["IsSale"], df["TransactionValue"], 0
-    )
-
-    df["CancellationValue"] = np.where(
-        df["IsCancellation"],
-        df["TransactionValue"].abs(),
-        0
-    )
-
-    df["Month"] = (
-        df["InvoiceDate"].dt.to_period("M").astype(str)
-    )
-
-    df["Hour"] = df["InvoiceDate"].dt.hour
-    df["Day"] = df["InvoiceDate"].dt.day_name()
-
-    return df
+    return result
 
 
-# 3. DATA QUALITY AUDIT
-def data_quality(raw, clean):
+# =========================================================
+# 3. EXECUTIVE KPIs
+# =========================================================
+
+def latest_observation(df, series):
+    subset = df[
+        (df["Series"] == series)
+        & df["Value"].notna()
+    ].sort_values("Date")
+
+    if subset.empty:
+        return None
+
+    return subset.iloc[-1]
+
+
+def executive_kpis(df):
+    retail = latest_observation(df, TOTAL)
+    inventory = latest_observation(df, INVENTORY)
+    ratio = latest_observation(df, RATIO)
+
     return {
-        "Original records": len(raw),
-        "Analyzed records": len(clean),
-        "Excluded records": len(raw) - len(clean),
-        "Missing customer IDs": int(
-            raw["CustomerID"].isna().sum()
-        ),
-        "Exact duplicate rows": int(
-            raw.duplicated().sum()
-        ),
-        "Countries": clean["Country"].nunique()
+        "retail": retail,
+        "inventory": inventory,
+        "ratio": ratio
     }
 
 
-# 4. COMMERCIAL KPIs
-def calculate_kpis(df):
-    sales = df[df["IsSale"]]
+# =========================================================
+# 4. SECTOR BENCHMARKING
+# =========================================================
 
-    gross = df["GrossSales"].sum()
-    cancelled = df["CancellationValue"].sum()
-    net = gross - cancelled
+def sector_snapshot(df):
+    sectors = df[
+        df["Series"].isin(SECTORS)
+        & df["Value"].notna()
+        & df["YoY"].notna()
+    ].copy()
 
-    orders = sales["InvoiceNo"].nunique()
+    if sectors.empty:
+        return pd.DataFrame(), None
 
-    customer_orders = (
-        sales.dropna(subset=["CustomerID"])
-        .groupby("CustomerID")["InvoiceNo"]
+    # Compare sectors using the same observation month.
+    coverage = (
+        sectors.groupby("Date")["Series"]
         .nunique()
     )
 
-    repeat_rate = (
-        (customer_orders > 1).mean() * 100
-        if len(customer_orders) else 0
-    )
+    max_coverage = coverage.max()
 
-    return {
-        "gross_sales": gross,
-        "cancellation_value": cancelled,
-        "net_revenue": net,
-        "cancellation_rate": (
-            cancelled / gross * 100 if gross else 0
-        ),
-        "orders": orders,
-        "customers": len(customer_orders),
-        "average_order_value": (
-            gross / orders if orders else 0
-        ),
-        "repeat_rate": repeat_rate
-    }
-
-
-# 5. MONTHLY REVENUE PERFORMANCE
-def monthly_performance(df):
-    monthly = (
-        df.groupby("Month", as_index=False)
-        .agg(
-            GrossSales=("GrossSales", "sum"),
-            CancellationValue=("CancellationValue", "sum")
-        )
-        .sort_values("Month")
-    )
-
-    monthly["NetRevenue"] = (
-        monthly["GrossSales"]
-        - monthly["CancellationValue"]
-    )
-
-    monthly["CancellationRate"] = (
-        monthly["CancellationValue"]
-        .div(monthly["GrossSales"].replace(0, np.nan))
-        .mul(100)
-    )
-
-    return monthly
-
-
-# 6. PRODUCT-LEVEL REVENUE LEAKAGE
-def product_performance(df):
-    products = (
-        df.groupby("StockCode")
-        .agg(
-            Description=("Description", "first"),
-            GrossSales=("GrossSales", "sum"),
-            CancellationValue=("CancellationValue", "sum")
-        )
-        .reset_index()
-    )
-
-    products["NetRevenue"] = (
-        products["GrossSales"]
-        - products["CancellationValue"]
-    )
-
-    products["CancellationRate"] = (
-        products["CancellationValue"]
-        .div(products["GrossSales"].replace(0, np.nan))
-        .mul(100)
-    )
-
-    return products.sort_values(
-        "CancellationValue", ascending=False
-    )
-
-
-# 7. CUSTOMER REVENUE CONCENTRATION
-def customer_pareto(df):
-    sales = df[
-        df["IsSale"] & df["CustomerID"].notna()
+    eligible_dates = coverage[
+        coverage >= max_coverage
     ]
 
-    customers = (
-        sales.groupby("CustomerID")["GrossSales"]
-        .sum()
-        .sort_values(ascending=False)
-        .reset_index()
-    )
+    comparison_date = eligible_dates.index.max()
 
-    total = customers["GrossSales"].sum()
-
-    customers["CumulativeRevenuePct"] = (
-        customers["GrossSales"].cumsum() / total * 100
-    )
-
-    customers["CustomerPct"] = (
-        np.arange(1, len(customers) + 1)
-        / max(len(customers), 1) * 100
-    )
-
-    return customers
-
-
-# 8. RFM CUSTOMER SEGMENTATION
-def rfm_analysis(df):
-    sales = df[
-        df["IsSale"] & df["CustomerID"].notna()
+    snapshot = sectors[
+        sectors["Date"] == comparison_date
     ].copy()
 
-    snapshot = df["InvoiceDate"].max() + pd.Timedelta(days=1)
-
-    rfm = (
-        sales.groupby("CustomerID")
-        .agg(
-            Recency=(
-                "InvoiceDate",
-                lambda x: (snapshot - x.max()).days
-            ),
-            Frequency=("InvoiceNo", "nunique"),
-            Monetary=("GrossSales", "sum")
-        )
-        .reset_index()
+    snapshot = snapshot.sort_values(
+        "YoY", ascending=False
     )
 
-    if rfm.empty:
-        rfm["Segment"] = pd.Series(dtype=str)
-        return rfm
-
-    rfm["R"] = np.ceil(
-        rfm["Recency"].rank(
-            pct=True, ascending=False
-        ) * 5
-    ).astype(int)
-
-    rfm["F"] = np.ceil(
-        rfm["Frequency"].rank(pct=True) * 5
-    ).astype(int)
-
-    rfm["M"] = np.ceil(
-        rfm["Monetary"].rank(pct=True) * 5
-    ).astype(int)
-
-    conditions = [
-        (rfm["R"] >= 4) & (rfm["F"] >= 4)
-        & (rfm["M"] >= 4),
-
-        (rfm["R"] <= 2) & (rfm["F"] >= 3),
-
-        (rfm["R"] >= 4) & (rfm["Frequency"] == 1),
-
-        (rfm["F"] >= 4),
-
-        (rfm["R"] <= 2)
-    ]
-
-    segments = [
-        "Champions",
-        "At Risk",
-        "New Customers",
-        "Loyal Customers",
-        "Inactive"
-    ]
-
-    rfm["Segment"] = np.select(
-        conditions,
-        segments,
-        default="Regular Customers"
-    )
-
-    return rfm
+    return snapshot, comparison_date
 
 
-# 9. COHORT RETENTION ANALYSIS
-def cohort_analysis(df):
-    sales = df[
-        df["IsSale"] & df["CustomerID"].notna()
+# =========================================================
+# 5. INDEXED GROWTH ANALYSIS
+# =========================================================
+
+def indexed_growth(df, series_names):
+    subset = df[
+        df["Series"].isin(series_names)
     ].copy()
 
-    if sales.empty:
+    if subset.empty:
         return pd.DataFrame()
 
-    sales["OrderMonth"] = (
-        sales["InvoiceDate"].dt.to_period("M")
+    pivot = subset.pivot(
+        index="Date",
+        columns="Series",
+        values="Value"
+    ).sort_index()
+
+    pivot = pivot.dropna(axis=1, how="all")
+
+    if pivot.empty:
+        return pd.DataFrame()
+
+    common = pivot.dropna()
+
+    if common.empty:
+        return pd.DataFrame()
+
+    base_date = common.index[0]
+    base = common.iloc[0].replace(0, np.nan)
+
+    indexed = (
+        pivot.loc[base_date:]
+        .div(base)
+        .mul(100)
     )
 
-    sales["CohortMonth"] = (
-        sales.groupby("CustomerID")["OrderMonth"]
-        .transform("min")
-    )
-
-    sales["CohortIndex"] = (
-        (sales["OrderMonth"].dt.year
-         - sales["CohortMonth"].dt.year) * 12
-        + sales["OrderMonth"].dt.month
-        - sales["CohortMonth"].dt.month
-    )
-
-    counts = (
-        sales.groupby(
-            ["CohortMonth", "CohortIndex"]
-        )["CustomerID"]
-        .nunique()
-        .unstack()
-    )
-
-    retention = counts.div(counts[0], axis=0) * 100
-
-    # Zero activity in observed months means zero retention.
-    # Future, unobserved months remain missing.
-    last_month = sales["OrderMonth"].max()
-
-    for cohort in retention.index:
-        observed = (
-            (last_month.year - cohort.year) * 12
-            + last_month.month - cohort.month
+    return (
+        indexed.reset_index()
+        .melt(
+            id_vars="Date",
+            var_name="Series",
+            value_name="Index"
         )
-
-        for month in range(observed + 1):
-            if month not in retention.columns:
-                retention[month] = np.nan
-
-            if pd.isna(retention.loc[cohort, month]):
-                retention.loc[cohort, month] = 0
-
-    retention = retention.sort_index(axis=1)
-    retention.index = retention.index.astype(str)
-
-    return retention.round(1)
-
-
-# 10. TRANSACTION OUTLIER DETECTION
-def order_outliers(df):
-    orders = (
-        df[df["IsSale"]]
-        .groupby("InvoiceNo")["GrossSales"]
-        .sum()
-        .reset_index(name="OrderValue")
     )
 
-    q1 = orders["OrderValue"].quantile(0.25)
-    q3 = orders["OrderValue"].quantile(0.75)
 
-    iqr = q3 - q1
-    upper = q3 + 1.5 * iqr
+# =========================================================
+# 6. GROWTH AND VOLATILITY MATRIX
+# =========================================================
 
-    orders["IsOutlier"] = orders["OrderValue"] > upper
+def growth_risk_matrix(df):
+    snapshot, date = sector_snapshot(df)
 
-    return orders, upper
+    if snapshot.empty:
+        return snapshot
+
+    snapshot = snapshot.dropna(
+        subset=["YoY", "Volatility12M"]
+    ).copy()
+
+    snapshot["GrowthProfile"] = np.select(
+        [
+            snapshot["YoY"] >= 5,
+            snapshot["YoY"] < 0
+        ],
+        [
+            "Strong nominal growth",
+            "Contracting"
+        ],
+        default="Moderate growth"
+    )
+
+    return snapshot
+
+
+# =========================================================
+# 7. CORRELATION ANALYSIS
+# =========================================================
+
+def correlation_matrix(df):
+    subset = df[
+        df["Series"].isin(SECTORS)
+    ]
+
+    pivot = subset.pivot(
+        index="Date",
+        columns="Series",
+        values="MoM"
+    )
+
+    return pivot.corr(
+        method="pearson",
+        min_periods=12
+    )
+
+
+# =========================================================
+# 8. SEASONAL PATTERN ANALYSIS
+# =========================================================
+
+def seasonal_patterns(df, series):
+    subset = df[
+        (df["Series"] == series)
+        & df["MoM"].notna()
+    ].copy()
+
+    return subset.pivot_table(
+        index="Year",
+        columns="Month",
+        values="MoM",
+        aggfunc="mean"
+    ).reindex(columns=range(1, 13))
+
+
+# =========================================================
+# 9. INVENTORY AND DEMAND ANALYSIS
+# =========================================================
+
+def inventory_analysis(df):
+    subset = df[
+        df["Series"].isin([TOTAL, INVENTORY])
+    ]
+
+    pivot = subset.pivot(
+        index="Date",
+        columns="Series",
+        values="YoY"
+    ).sort_index()
+
+    if TOTAL not in pivot.columns:
+        return pd.DataFrame()
+
+    if INVENTORY not in pivot.columns:
+        return pd.DataFrame()
+
+    pivot = pivot.dropna()
+
+    pivot["GrowthGap"] = (
+        pivot[INVENTORY] - pivot[TOTAL]
+    )
+
+    return pivot.reset_index()
+
+
+# =========================================================
+# 10. DATA QUALITY AUDIT
+# =========================================================
+
+def data_quality(raw, prepared):
+    return {
+        "Source observations": len(raw),
+        "Available series": raw["Series"].nunique(),
+        "Missing source values": int(
+            raw["Value"].isna().sum()
+        ),
+        "Duplicate source observations": int(
+            raw.duplicated(
+                subset=["Series", "Date"]
+            ).sum()
+        ),
+        "Valid prepared observations": int(
+            prepared["Value"].notna().sum()
+        )
+    }
+
+
+def source_coverage(df):
+    return (
+        df.dropna(subset=["Value"])
+        .groupby("Series", as_index=False)
+        .agg(
+            FirstObservation=("Date", "min"),
+            LatestObservation=("Date", "max"),
+            Observations=("Value", "count")
+        )
+    )
