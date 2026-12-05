@@ -16,7 +16,7 @@ SERIES = {
     "Food services and drinking places": "RSFSDP",
     "Clothing and accessories": "RSCCAS",
     "Nonstore retailers": "RSNSR",
-    "Building materials and garden equipment": "RSBMGES",
+    "Building materials and garden equipment": "RSBMGESD",
     "Furniture and home furnishings": "RSFHFS",
     "Electronics and appliances": "RSEAS",
     "Health and personal care": "RSDBS",
